@@ -109,6 +109,11 @@ internal static class CodexTests
         Check(input.Path == path);
         Check(CodexHandler.Resolve(input, settings, null) is
             { Module: "ОбщийМодуль.Обмен.Модуль", Line: 9, Column: 6, Address.Key: key });
+        var lineOnly = CodexHandler.Parse(JsonSerializer.Serialize(new
+        {
+            target = CodexHandler.Target, path, location = new { line = 9 }
+        }));
+        Check(CodexHandler.Resolve(lineOnly, settings, null) is { Line: 9, Column: 1, Address.Key: key });
         Check(CodexHandler.Resolve(input with { Location = null }, settings, null)?.Line == null);
         Check(CodexHandler.Resolve(input with { Path = path + ".md" }, settings, null) == null);
         Check(CodexHandler.Resolve(input with { Path = path.Replace(root, root + "2") }, settings, null) == null);
