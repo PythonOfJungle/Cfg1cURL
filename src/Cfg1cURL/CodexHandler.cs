@@ -88,6 +88,7 @@ internal static class CodexHandler
     {
         using var form = new Form
         {
+            Icon = Program.WindowIcon,
             Text = "Cfg1cURL — выберите базу для этой выгрузки", StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(640, 250), MinimumSize = new Size(430, 210), Padding = new Padding(12),
             AutoScaleMode = AutoScaleMode.Dpi, MinimizeBox = false, MaximizeBox = false

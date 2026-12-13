@@ -23,6 +23,7 @@ internal static class CodexTests
         var root = Directory.CreateTempSubdirectory("Cfg1cURL-Codex-");
         try
         {
+            Icons();
             Paths();
             Requests(root.FullName);
             Registration(root.FullName);
@@ -36,6 +37,30 @@ internal static class CodexTests
             Check(!DesignerWindow.MayRetry(null, null));
         }
         finally { root.Delete(true); }
+    }
+
+    private static void Icons()
+    {
+        Check(Cfg1cURL.Program.WindowIcon.Handle != IntPtr.Zero);
+        using var ico = new BinaryReader(typeof(CodexRegistration).Assembly.GetManifestResourceStream("Cfg1cURL.Cfg1cURL.ico")!);
+        int[] sizes = [16, 20, 24, 28, 30, 32, 36, 40, 44, 48, 56, 60, 64, 72, 80, 96, 112, 128, 144, 160, 192, 224, 256];
+        Check(ico.ReadUInt16() == 0 && ico.ReadUInt16() == 1 && ico.ReadUInt16() == sizes.Length);
+        foreach (int size in sizes)
+        {
+            // In an ICO directory, width and height zero stand for 256.
+            Check(ico.ReadByte() == size % 256 && ico.ReadByte() == size % 256);
+            ico.BaseStream.Position += 6;
+            int length = ico.ReadInt32(), offset = ico.ReadInt32();
+            long next = ico.BaseStream.Position;
+            ico.BaseStream.Position = offset;
+            var png = ico.ReadBytes(length);
+            using var stream = new MemoryStream(png);
+            using var frame = new Bitmap(stream);
+            Check(frame.Width == size && frame.Height == size);
+            if (size == 32)
+                Check(CodexRegistration.Icon == "data:image/png;base64," + Convert.ToBase64String(png));
+            ico.BaseStream.Position = next;
+        }
     }
 
     private static void Paths()
@@ -119,6 +144,14 @@ internal static class CodexTests
         const string after = "\r\n# text\r\n[projects.'C:\\Данные']\r\nother = true\r\n";
         var added = CodexRegistration.Edit(before, exe, true);
         Check(added.StartsWith(before) && added.Contains("json_argument"));
+        var old = added.Replace(CodexRegistration.Icon, CodexRegistration.LegacyIcon);
+        string comment = "# " + CodexRegistration.LegacyIcon + "\r\n";
+        Check(CodexRegistration.Edit(comment + old + after, exe, true) == comment + added + after);
+        Check(CodexRegistration.Edit(old, exe, false) == before);
+        Reject<InvalidOperationException>(() => CodexRegistration.Edit(old, alt, true));
+        var custom = added.Replace(CodexRegistration.Icon, "custom.png");
+        Reject<InvalidOperationException>(() => CodexRegistration.Edit(custom, exe, true));
+        Reject<InvalidOperationException>(() => CodexRegistration.Edit(custom, exe, false));
         Check(CodexRegistration.Edit(added, exe, true) == added);
         Check(CodexRegistration.Edit(added, alt, false) == added);
         Reject<InvalidOperationException>(() => CodexRegistration.Edit(added, alt, true));

@@ -26,6 +26,7 @@ internal sealed class MainForm : Form
     {
         this.settings = settings;
         SuspendLayout();
+        Icon = Program.WindowIcon;
         Text = Documentation.Name + "  —  Переход в Конфигуратор";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;

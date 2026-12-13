@@ -4,6 +4,8 @@ namespace Cfg1cURL;
 
 internal static class Program
 {
+    internal static Icon WindowIcon { get; } = new(typeof(Program), "Cfg1cURL.ico");
+
     [STAThread]
     private static int Main(string[] args)
     {

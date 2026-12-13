@@ -56,6 +56,8 @@ try {
     $checksums = foreach ($path in $exe, $setup) {
         $file = Get-Item -LiteralPath $path
         if ($file.VersionInfo.FileVersionRaw -ne [version]"$version.0") { throw "Unexpected file version in $path" }
+        # Inno Setup pads version strings with spaces.
+        if ($file.VersionInfo.CompanyName.TrimEnd() -cne 'Python of Jungle') { throw "Unexpected publisher in $path" }
         $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $($file.Name)"
     }
