@@ -1,0 +1,17 @@
+__pycache__/
+.venv/
+/lab/
+/pff/
+/*.py
+/RESEARCH.md
+*.v8i
+*.1CD
+*.log
+*.user
+*.pfx
+settings.json
+ConfigDumpInfo.xml
+**/bin/
+**/obj/
+dist/
+.vs/
