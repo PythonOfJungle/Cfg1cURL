@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
 namespace Cfg1cURL;
@@ -20,12 +21,22 @@ internal sealed class Settings
     public Dictionary<string, string> XmlRoots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> DebugServers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int TimeoutSeconds { get; set; } = 120;
+    public bool LoggingEnabled { get; set; } = true;
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
+    private byte[]? original;
 
-    public static Settings Load()
+    public static Settings Load() => LoadFrom(FileName);
+
+    internal static Settings LoadFrom(string file)
     {
-        if (!File.Exists(FileName)) return new();
-        var result = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FileName), Options)
+        var bytes = LocalFile.Read(file);
+        if (bytes == null) return new();
+        using var input = new MemoryStream(bytes);
+        // Older versions accepted BOM-tagged UTF-16 settings written by Windows PowerShell.
+        using var reader = new StreamReader(input, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);
+        var result = JsonSerializer.Deserialize<Settings>(reader.ReadToEnd(), Options)
             ?? throw new InvalidDataException("Пустой файл настроек Cfg1cURL.");
+        result.original = bytes;
         result.Validate();
         return result;
     }
@@ -65,35 +76,61 @@ internal sealed class Settings
         }
     }
 
-    public void Save()
+    public void Save(Settings? previous = null)
+    {
+        if (previous != null)
+        {
+            original = previous.original;
+            Other = previous.Other;
+        }
+        SaveTo(FileName);
+    }
+
+    internal void SaveTo(string path)
     {
         Validate();
-        Directory.CreateDirectory(Folder);
-        string tmp = Path.Combine(Folder, Path.GetRandomFileName());
-        try
-        {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Options));
-            File.Move(tmp, FileName, true);
-        }
-        finally { File.Delete(tmp); }
+        var data = JsonSerializer.SerializeToUtf8Bytes(this, Options);
+        LocalFile.Write(path, original, data);
+        original = data;
     }
 }
 
 internal static class AppLog
 {
     private static readonly string PathName = Path.Combine(Settings.Folder, "Cfg1cURL.log");
+    public static void Write(string text) => Append(PathName, text);
 
-    public static void Write(string text)
+    internal static void Append(string path, string text, string? settingsPath = null)
     {
         try
         {
-            Directory.CreateDirectory(Settings.Folder);
-            if (File.Exists(PathName) && new FileInfo(PathName).Length > 512 * 1024)
-                File.Move(PathName, PathName + ".old", true);
-            File.AppendAllText(PathName, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {text.ReplaceLineEndings(" ")}{Environment.NewLine}", Encoding.UTF8);
+            // A retry dialog can outlive a settings change and log cleanup in another instance.
+            LocalFile.SerializeChanges(() =>
+            {
+                var current = settingsPath == null ? Settings.Load() : Settings.LoadFrom(settingsPath);
+                if (!current.LoggingEnabled) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024)
+                    File.Move(path, path + ".old", true);
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {text.ReplaceLineEndings(" ")}{Environment.NewLine}", Encoding.UTF8);
+            });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            JsonException or InvalidDataException or NotSupportedException) { }
     }
 
-    public static string Read() => File.Exists(PathName) ? File.ReadAllText(PathName) : "";
+    internal static string Read(string? path = null)
+    {
+        path ??= PathName;
+        string text = "";
+        LocalFile.SerializeChanges(() => { if (File.Exists(path)) text = File.ReadAllText(path); });
+        return text;
+    }
+
+    internal static void Clear(string? path = null) => LocalFile.SerializeChanges(() =>
+    {
+        path ??= PathName;
+        if (File.Exists(path + ".old")) File.Delete(path + ".old");
+        if (File.Exists(path)) File.Delete(path);
+    });
 }

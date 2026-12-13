@@ -17,6 +17,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 UsePreviousPrivileges=no
+UsePreviousTasks=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -33,9 +34,16 @@ CloseApplications=no
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
+[Tasks]
+Name: "codex"; Description: "Зарегистрировать в Codex (обработчик и навык для текущего пользователя)"; Check: CodexDetected
+
 [Files]
 Source: "..\dist\Cfg1cURL.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\MANUAL.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\Tomlyn.LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Run]
+Filename: "{app}\Cfg1cURL.exe"; Description: "Запустить Cfg1cURL"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Icons]
 Name: "{autoprograms}\Cfg1cURL"; Filename: "{app}\Cfg1cURL.exe"; WorkingDir: "{app}"
@@ -49,6 +57,30 @@ Root: HKA; Subkey: "Software\Classes\cfg1c\shell\open\command"; ValueType: strin
 [Code]
 const
   ProtocolKey = 'Software\Classes\cfg1c';
+var
+  CodexChecked, CodexAvailable, CodexConnected, CodexFailed: Boolean;
+
+function CodexDetected: Boolean;
+var
+  Code: Integer;
+  Probe: String;
+begin
+  if not CodexChecked then
+  begin
+    CodexChecked := True;
+    { The elevated installer may belong to a different user. Probe in the same context as registration. }
+    Probe := '-NoLogo -NoProfile -NonInteractive -Command "' +
+      '$dir=$env:CODEX_HOME; if (!$dir) { $dir=$env:USERPROFILE+''\.codex'' }; ' +
+      'if ([IO.File]::Exists($dir+''\config.toml'') -or ' +
+      '[IO.Directory]::Exists($env:LOCALAPPDATA+''\Packages\OpenAI.Codex_2p2nqsd0c76g0'') -or ' +
+      '[IO.File]::Exists($env:LOCALAPPDATA+''\Microsoft\WindowsApps\codex.exe'') -or ' +
+      '[IO.File]::Exists($env:LOCALAPPDATA+''\Programs\Codex\Codex.exe'') -or ' +
+      '[IO.File]::Exists($env:APPDATA+''\npm\codex.cmd'')) {exit 0}; exit 1"';
+    CodexAvailable := ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Probe, ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  end;
+  Result := CodexAvailable;
+end;
 
 function IsExpectedKey(const Key: String; Children, Values: Integer): Boolean;
 var
@@ -95,9 +127,52 @@ begin
     Result := 'Уже установлена более новая версия Cfg1cURL.';
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
 begin
-  if (CurUninstallStep = usUninstall) and IsOurHandler then
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('codex') then
+  begin
+    CodexConnected := ExecAsOriginalUser(ExpandConstant('{app}\Cfg1cURL.exe'), '--register-codex',
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+    if not CodexConnected then
+    begin
+      CodexFailed := True;
+      Log('Cfg1cURL: Codex registration failed, result ' + IntToStr(ResultCode));
+      SuppressibleMsgBox('Программа установлена. Не удалось подключить Codex. Откройте вкладку «Codex» в Cfg1cURL и повторите подключение.',
+        mbInformation, MB_OK, IDOK);
+    end;
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if CodexFailed then Result := 20 else Result := 0;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and CodexConnected then
+    WizardForm.FinishedLabel.Caption := 'Cfg1cURL установлен. Перезапустите Codex, чтобы он загрузил обработчик и навык. Полностью закройте приложение и откройте его снова.';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  App: String;
+  Code, Choice: Integer;
+begin
+  if CurUninstallStep <> usUninstall then Exit;
+  App := ExpandConstant('{app}\Cfg1cURL.exe');
+  if FileExists(App) then
+    repeat
+      if Exec(App, '--unregister-codex', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)
+        and (Code = 0) then Break;
+      Choice := SuppressibleMsgBox('Не удалось отключить Cfg1cURL в Codex. Проверьте доступ к config.toml и папке skills. ' +
+        'Повторите попытку или прервите удаление. Если продолжить без отключения, в Codex могут остаться ссылки на удалённую программу.',
+        mbError, MB_ABORTRETRYIGNORE, IDABORT);
+      if Choice = IDABORT then Abort;
+    until Choice = IDIGNORE;
+  if IsOurHandler then
     if not RegDeleteKeyIncludingSubkeys(HKA, ProtocolKey) then
       RaiseException('Не удалось снять регистрацию cfg1c://.');
 end;

@@ -12,6 +12,7 @@ internal sealed class MainForm : Form
     private readonly TextBox url = new() { Dock = DockStyle.Top, PlaceholderText = "Вставьте ссылку или выберите базу на вкладке «Базы и XML»" };
     private readonly TextBox result = Viewer();
     private readonly TextBox log = Viewer();
+    private readonly CheckBox logging = new() { Text = "Вести журнал", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly TextBox platform = new() { Dock = DockStyle.Top, PlaceholderText = "Автоматический выбор установленной версии" };
     private readonly NumericUpDown timeout = new() { Minimum = 10, Maximum = 600, Width = 84 };
     private readonly DataGridView bases = Grid(("Название в 1С", 24), ("Адрес базы", 38), ("Каталог XML-выгрузки", 38));
@@ -38,7 +39,11 @@ internal sealed class MainForm : Form
         BuildNavigation();
         BuildMappings();
         BuildPlatform();
-        AddPage("Журнал", log, log, Row(ActionButton("Обновить", RefreshLog)));
+        BuildCodex();
+        logging.Checked = settings.LoggingEnabled;
+        logging.CheckedChanged += (_, _) => Changed();
+        AddPage("Журнал", log, log, Row(logging, ActionButton("Обновить", RefreshLog),
+            ActionButton("Очистить журнал", ClearLog)));
         var manual = new ManualView();
         var helpPage = new TabPage("Справка (F1)") { UseVisualStyleBackColor = true, Padding = new Padding(12) };
         helpPage.Controls.Add(manual);
@@ -148,18 +153,19 @@ internal sealed class MainForm : Form
         try
         {
             var link = NavigationLink.Parse(url.Text.Trim());
+            var saved = Settings.Load();
             var address = link.Address;
             var lines = new List<string> { "Адрес базы    " + address.Key };
             if (link.Module != null) lines.Add("Модуль    " + link.Module);
             if (link.Line != null) lines.Add($"Строка    {link.Line}      Колонка    {link.Column}");
             if (link.Uuid != null) lines.Add("UUID    " + link.Uuid);
             if (link.Text != null) lines.Add("Текст сообщения    " + link.Text);
-            if (settings.XmlRoots.TryGetValue(address.Key, out var xml)) lines.Add("Выгрузка    " + xml);
-            var destination = Destination.Resolve(link, settings);
+            if (saved.XmlRoots.TryGetValue(address.Key, out var xml)) lines.Add("Выгрузка    " + xml);
+            var destination = Destination.Resolve(link, saved);
             lines.Add(destination.Description);
             if (link.Module != null)
                 lines.Add(address.Server is { } server
-                    ? "Отладка    " + settings.ClusterEndpoint(server)
+                    ? "Отладка    " + saved.ClusterEndpoint(server)
                     : "Отладка    Локальный сервер Конфигуратора");
             if (dirty) lines.Add("Показаны сохранённые настройки.");
             if (destination.Target is { } target)
@@ -193,7 +199,7 @@ internal sealed class MainForm : Form
         result.Clear();
         try
         {
-            result.Text = (await Navigator.RunAsync(link, settings, cancel.Token, refreshOnly: refreshOnly,
+            result.Text = (await Navigator.RunAsync(link, Settings.Load(), cancel.Token, refreshOnly: refreshOnly,
                 retry: reason => Navigator.PromptRetry(this, link.Address, reason),
                 progress: text => status.Text = text)).Message;
         }
@@ -209,11 +215,38 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void BuildCodex()
+    {
+        var feedback = Caption("");
+        void Change(bool enable)
+        {
+            try
+            {
+                CodexRegistration.Change(enable);
+                feedback.Text = enable ? "Обработчик и навык подключены. Перезапустите Codex." :
+                    "Регистрация этой копии снята. Другие обработчики сохранены. Перезапустите Codex.";
+            }
+            catch (Exception ex) { ShowError(ex); }
+        }
+        AddPage("Codex", null,
+            Caption("Установщик подключает обработчик и навык для текущего пользователя. Здесь можно повторить или отменить подключение."),
+            Caption("После подключения или обновления перезапустите Codex.", 12),
+            Row(ActionButton("Подключить к Codex", () => Change(true)),
+                ActionButton("Отключить от Codex", () => Change(false))),
+            feedback,
+            Caption("В проекте 1С навык $cfg1curl поможет привязать базу. Вручную укажите каталог в «Базы и XML» и выберите Cfg1cURL в меню «Открыть».", 12),
+            Caption("В чате нажмите Ctrl и щёлкните по ссылке. В Markdown откройте файл модуля и нажмите «Открыть»."),
+            Caption("Пример ссылки в документе рядом с каталогом CommonModules", 12),
+            new TextBox { ReadOnly = true, Dock = DockStyle.Top,
+                Text = "[ОбщийМодуль.Обмен.Модуль](./CommonModules/Обмен/Ext/Module.bsl#L9C6)" },
+            Caption("Файлы за пределами привязанных каталогов и файлы других типов открываются в Проводнике."));
+    }
+
     private void BuildMappings()
     {
         bases.Columns[0].ReadOnly = true;
         AddPage("Базы и XML", bases,
-            Caption("Привязка XML необязательна. При отсутствии UUID в кэше и в выгрузке Cfg1cURL запросит индекс у 1С."),
+            Caption("Для ссылок из Codex укажите каталог XML-выгрузки. Для обычных ссылок cfg1c:// он необязателен."),
             Caption("Примеры адресов    cfg1c://file/C:/Bases/Test    ·    cfg1c://server/host/Test"),
             bases, Row(ActionButton("Добавить адрес", () => AddRow(bases, 1)),
                 ActionButton("Выбрать каталог…", BrowseRoot), ActionButton("Убрать привязку", ClearRoot),
@@ -358,6 +391,7 @@ internal sealed class MainForm : Form
             {
                 PlatformPath = platform.Text.Trim() is { Length: > 0 } path ? path : null,
                 TimeoutSeconds = (int)timeout.Value,
+                LoggingEnabled = logging.Checked,
                 XmlRoots = new(StringComparer.OrdinalIgnoreCase),
                 DebugServers = new(StringComparer.OrdinalIgnoreCase)
             };
@@ -377,7 +411,7 @@ internal sealed class MainForm : Form
                 if (key == "" || value == "" || !candidate.DebugServers.TryAdd(key, value))
                     throw new ArgumentException($"Проверьте строку {row.Index + 1} в таблице серверов отладки. Оба поля обязательны, сервер 1С должен быть уникальным.");
             }
-            candidate.Save();
+            candidate.Save(settings);
             settings = candidate;
             dirty = save.Enabled = false;
             status.Text = "Настройки сохранены";
@@ -405,6 +439,16 @@ internal sealed class MainForm : Form
             }
         }
         base.OnFormClosing(e);
+    }
+
+    private void ClearLog()
+    {
+        if (MessageBox.Show(this, "Удалить все записи журнала Cfg1cURL, включая предыдущую копию?",
+            "Очистка журнала", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        try { AppLog.Clear(); }
+        catch (Exception ex) { ShowError(ex); }
+        RefreshLog();
     }
 
     private void RefreshLog()

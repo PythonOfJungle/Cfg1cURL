@@ -61,9 +61,11 @@ internal static class Launcher
                 info.ArgumentList.Add(Path.Combine(exportDirectory, "export.log"));
                 info.WindowStyle = ProcessWindowStyle.Hidden;
                 info.CreateNoWindow = true;
+                info.UseShellExecute = false;
+                info.RedirectStandardInput = info.RedirectStandardOutput = info.RedirectStandardError = true;
+                ExcludeCallerStreamsFromInheritance();
             }
             token.ThrowIfCancellationRequested();
-            ExcludeCallerStreamsFromInheritance();
             return Process.Start(info) ?? throw new InvalidOperationException("Не удалось запустить 1cv8.exe.");
         }
         catch (Win32Exception error)
@@ -98,11 +100,9 @@ internal static class Launcher
             throw new InvalidOperationException("В указанном каталоге нет доступной файловой базы 1Cv8.1CD.");
         var info = new ProcessStartInfo(executable)
         {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(executable)!,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
+            // A long-lived Designer must not inherit pipes from a chain of calling processes.
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(executable)!
         };
         info.ArgumentList.Add("DESIGNER");
         info.ArgumentList.Add(address.IsFile ? "/F" : "/S");
@@ -176,12 +176,25 @@ internal static class Launcher
         return false;
     }
 
-    internal static BaseAddress? AddressFromCommand(string command, IReadOnlyList<BaseEntry> entries)
+    private static bool CanUseName(int pid, string title, BaseAddress address)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return Infobases.ConfirmName(process.StartTime.ToUniversalTime(), title, address);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or Win32Exception
+            or IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal static BaseAddress? AddressFromCommand(string command, IReadOnlyList<BaseEntry> entries,
+        Func<string, BaseAddress, bool>? canUseName = null)
     {
         var args = Infobases.Split(command);
         if (args.Length < 3 || !(args[1].Equals("DESIGNER", StringComparison.OrdinalIgnoreCase)
             || args[1].Equals("CONFIG", StringComparison.OrdinalIgnoreCase))) return null;
 
+        string? title = null;
         for (int i = 2; i < args.Length; i++)
         {
             string arg = args[i];
@@ -200,15 +213,18 @@ internal static class Launcher
                         case "/IBConnectionString":
                             return Infobases.FromConnectionString(value);
                         case "/IBName":
-                            var found = entries.Where(e => e.Title.Equals(value, StringComparison.OrdinalIgnoreCase))
-                                .Select(e => e.Address).DistinctBy(a => a.Key, StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-                            return found.Length == 1 ? found[0] : null;
+                            title = value;
+                            if (arg.Length == key.Length) i++;
+                            break;
                     }
                 }
                 catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
             }
         }
-        return null;
+        if (title == null) return null;
+        var found = entries.Where(e => e.Title.Equals(title, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.Address).DistinctBy(a => a.Key, StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        return found.Length == 1 && (canUseName == null || canUseName(title, found[0])) ? found[0] : null;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -273,10 +289,11 @@ internal static class Launcher
             {
                 var row = Hold(Call(processes, "ItemIndex", i));
                 if (Get(row, "CommandLine") is not string command) continue;
-                if (!Same(AddressFromCommand(command, entries), address)) continue;
+                int pid = Convert.ToInt32(Get(row, "ProcessId"));
+                if (!Same(AddressFromCommand(command, entries, (title, db) => CanUseName(pid, title, db)), address)) continue;
                 if (found.HasValue)
                     throw new InvalidOperationException("Открыты несколько Конфигураторов этой базы. Не удалось выбрать окно.");
-                found = Convert.ToInt32(Get(row, "ProcessId"));
+                found = pid;
             }
             return found;
         }

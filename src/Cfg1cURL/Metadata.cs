@@ -99,6 +99,44 @@ internal static class Metadata
         return parts;
     }
 
+    // Reverse the hierarchical XML dump layout. Describe remains authoritative for
+    // which object kinds actually have a manager, record set, form, etc.
+    internal static string ModuleFromFile(string relative)
+    {
+        var p = relative.Replace('\\', '/').Split('/');
+        if (p.Length < 2 || !p[^1].EndsWith(".bsl", StringComparison.OrdinalIgnoreCase) ||
+            p[..^1].Any(x => x.Length == 0 || x.Contains('.')))
+            throw new ArgumentException("Ожидается путь к модулю в XML-выгрузке.");
+        var folder = p[0].ToUpperInvariant();
+        var file = p[^1].ToUpperInvariant();
+        string? kind = Objects.FirstOrDefault(x => Same(x.Value.Folder, folder)).Key;
+        string? name = (p.Length, folder, file) switch
+        {
+            (2, "EXT", "MANAGEDAPPLICATIONMODULE.BSL") => "МодульУправляемогоПриложения",
+            (2, "EXT", "ORDINARYAPPLICATIONMODULE.BSL") => "МодульОбычногоПриложения",
+            (2, "EXT", "EXTERNALCONNECTIONMODULE.BSL") => "МодульВнешнегоСоединения",
+            (2, "EXT", "SESSIONMODULE.BSL") => "МодульСеанса",
+            (4, "COMMONMODULES", "MODULE.BSL") => $"ОбщийМодуль.{p[1]}.Модуль",
+            (4, "HTTPSERVICES", "MODULE.BSL") => $"HTTPСервис.{p[1]}.Модуль",
+            (4, "WEBSERVICES", "MODULE.BSL") => $"WebСервис.{p[1]}.Модуль",
+            (4, "COMMONCOMMANDS", "COMMANDMODULE.BSL") => $"ОбщаяКоманда.{p[1]}.МодульКоманды",
+            (5, "COMMONFORMS", "MODULE.BSL") => $"ОбщаяФорма.{p[1]}.Форма",
+            (4, _, "OBJECTMODULE.BSL") when kind != null => $"{kind}.{p[1]}.МодульОбъекта",
+            (4, _, "MANAGERMODULE.BSL") when kind != null => $"{kind}.{p[1]}.МодульМенеджера",
+            (4, _, "RECORDSETMODULE.BSL") when kind != null => $"{kind}.{p[1]}.МодульНабораЗаписей",
+            (4, _, "VALUEMANAGERMODULE.BSL") when kind != null => $"{kind}.{p[1]}.МодульМенеджераЗначения",
+            (6, _, "COMMANDMODULE.BSL") when kind != null && Same(p[2], "Commands")
+                => $"{kind}.{p[1]}.Команда.{p[3]}.МодульКоманды",
+            (7, _, "MODULE.BSL") when kind != null && Same(p[2], "Forms")
+                => $"{kind}.{p[1]}.Форма.{p[3]}.Форма",
+            _ => null
+        };
+        bool form = p.Length is 5 or 7;
+        if (name == null || !Same(p[form ? ^3 : ^2], "Ext") || form && !Same(p[^2], "Form"))
+            throw new ArgumentException($"Неизвестный путь к модулю. Проверьте корень XML-выгрузки и путь {relative}.");
+        return Describe(name).FullName;
+    }
+
     private static Source Describe(string module)
     {
         if (Application.TryGetValue(module, out var app))
@@ -149,7 +187,7 @@ internal static class Metadata
         throw new ArgumentException($"Не поддерживается модуль {module}.");
     }
 
-    private static string? FindFile(string root, string relative)
+    internal static string? FindFile(string root, string relative)
     {
         string file = root;
         try

@@ -60,27 +60,38 @@ internal sealed class ManualView : UserControl
         body.ScrollToCaret();
     }
 
-    private void Render()
+    internal static string FormatManual(string manual, Action<string, int> heading)
     {
-        if (chapters.Items.Count > 0) return;
-        var sections = new List<(int Start, int Length)>();
+        bool code = false;
         var text = new StringBuilder();
-        foreach (var raw in Documentation.Manual.Split('\n'))
+        foreach (var raw in manual.Split('\n'))
         {
             var line = raw.TrimEnd();
-            if (line.StartsWith("~~~") || line.StartsWith("|---")) continue;
+            if (line.StartsWith("~~~")) { code = !code; continue; }
+            if (code) { text.Append(raw.TrimEnd('\r')).Append('\n'); continue; }
+            if (line.StartsWith("|---")) continue;
             line = Regex.Replace(line, @"\[([^\]]+)\]\(([^)]+)\)", "$1 ($2)").Replace("**", "").Replace("`", "");
             if (line.StartsWith('#'))
             {
                 line = line.TrimStart('#', ' ');
-                chapters.Items.Add(line);
-                sections.Add((text.Length, line.Length));
+                heading(line, text.Length);
             }
             if (line.StartsWith('|'))
                 line = string.Join("  —  ", line.Trim('|').Split('|', StringSplitOptions.TrimEntries));
             text.Append(line).Append('\n');
         }
-        body.Text = text.ToString();
+        return text.ToString();
+    }
+
+    private void Render()
+    {
+        if (chapters.Items.Count > 0) return;
+        var sections = new List<(int Start, int Length)>();
+        body.Text = FormatManual(Documentation.Manual, (line, start) =>
+        {
+            chapters.Items.Add(line);
+            sections.Add((start, line.Length));
+        });
         using var heading = new Font(body.Font.FontFamily, body.Font.Size + 2, FontStyle.Bold);
         foreach (var (start, length) in sections)
         {

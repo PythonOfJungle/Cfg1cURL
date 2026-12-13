@@ -66,6 +66,22 @@ internal static class LauncherTests
         }
 
         Check("DESIGNER /IBName \"Учебная база\"", address);
+        var moved = Infobases.Read(["[Демо]", @"Connect=File=""C:\Bases\New"";"]);
+        const string named = "1cv8.exe DESIGNER /IBName Демо";
+        string list = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllLines(list, ["[Демо]", @"Connect=File=""C:\Bases\New"";"]);
+            bool Confirm(string title, BaseAddress db) => Infobases.ConfirmName(DateTime.UtcNow.AddSeconds(1), title, db, list);
+            Assert(Launcher.AddressFromCommand(named, moved, (title, db) =>
+                Infobases.ConfirmName(DateTime.UtcNow.AddMinutes(-1), title, db, list)) == null, "Список менялся после запуска");
+            Assert(Launcher.AddressFromCommand(named, moved, Confirm)?.Name == @"C:\Bases\New", "Список не менялся");
+            File.WriteAllLines(list, ["[Демо]", @"Connect=File=""C:\Bases\Other"";"]);
+            Assert(Launcher.AddressFromCommand(named, moved, Confirm) == null, "Устаревший снимок списка");
+        }
+        finally { File.Delete(list); }
+        Assert(Launcher.AddressFromCommand(named + @" /FC:\Bases\Old", moved, (_, _) => false)?.Name ==
+            @"C:\Bases\Old", "Прямой адрес не зависит от списка баз");
         Check("CONFIG /IBName\"Учебная база\"", address);
         Check(@"DESIGNER /S ""node:2541\MyBase"" /N ""Тест Имя""", address);
         Check(@"CONFIG /Snode:2541\MyBase", address);

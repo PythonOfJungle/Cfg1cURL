@@ -20,6 +20,18 @@ internal static class Infobases
     internal static IReadOnlyList<BaseEntry> Read(IEnumerable<string>? lines = null) =>
         Sections(lines ?? ReadLines()).Select(section => section.Entry).ToArray();
 
+    // Validate date and address against the same open list, even after waiting in a queue.
+    internal static bool ConfirmName(DateTime startedUtc, string title, BaseAddress address, string? path = null)
+    {
+        using var source = new FileStream(path ?? ListPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (File.GetCreationTimeUtc(source.SafeFileHandle) > startedUtc ||
+            File.GetLastWriteTimeUtc(source.SafeFileHandle) > startedUtc) return false;
+        using var reader = new StreamReader(source, new UTF8Encoding(false, true));
+        var matches = Read(reader.ReadToEnd().Split('\n'))
+            .Where(x => x.Title.Equals(title, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length > 0 && matches.All(x => x.Address.Key.Equals(address.Key, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string[] ReadLines()
     {
         if (!File.Exists(ListPath)) return [];

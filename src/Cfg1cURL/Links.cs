@@ -70,12 +70,19 @@ internal sealed record Destination(string? CommonName, ModuleTarget? Target, str
         if (link.Uuid != null)
             return new(common, Metadata.Resolve(link.Module, link.Uuid, xml), $"UUID из ссылки — {link.Uuid}");
         cache ??= new MetadataCache(link.Address);
-        var target = cache.Lookup(link.Module, out var reason);
-        if (target != null) return new(common, target, $"UUID из кэша — {target.ObjectId}");
+        var cached = cache.Lookup(link.Module, out var reason);
+        ModuleTarget? target = null;
         try { target = Metadata.Resolve(link.Module, null, xml); }
         catch (InvalidOperationException ex) when (ex.InnerException is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
             reason += " Не удалось прочитать привязанную XML-выгрузку.";
+        }
+        if (cached != null)
+        {
+            if (target != null && cached.ObjectId != target.ObjectId)
+                throw new InvalidOperationException($"UUID в кэше и XML-выгрузке различаются для {cached.FullName}. " +
+                    "Проверьте привязку базы и обновите кэш командой --refresh.");
+            return new(common, cached, $"UUID из кэша — {cached.ObjectId}");
         }
         if (target != null) return new(common, target, $"UUID из XML-выгрузки — {target.ObjectId}");
         return new(common, null, $"{reason} При переходе Cfg1cURL автоматически запросит у 1С ConfigDumpInfo.xml.", reason);

@@ -9,14 +9,14 @@ internal static class Navigator
 {
     public static async Task<NavigationResult> RunAsync(NavigationLink link, Settings settings, CancellationToken token,
         IReadOnlyList<BaseEntry>? bases = null, bool allowStart = true, bool refreshOnly = false,
-        Func<string, bool>? retry = null, Action<string>? progress = null)
+        Func<string, bool>? retry = null, Action<string>? progress = null, int? codexCaller = null)
     {
         var cache = new MetadataCache(link.Address);
         while (true)
         {
             try
             {
-                return await AttemptAsync(link, settings, cache, token, bases, allowStart, refreshOnly, progress);
+                return await AttemptAsync(link, settings, cache, token, bases, allowStart, refreshOnly, progress, codexCaller);
             }
             catch (CacheBusyException ex) when (retry != null)
             {
@@ -31,7 +31,8 @@ internal static class Navigator
             "Cfg1cURL — обновление кэша", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) == DialogResult.Retry;
 
     private static async Task<NavigationResult> AttemptAsync(NavigationLink link, Settings settings, MetadataCache cache,
-        CancellationToken token, IReadOnlyList<BaseEntry>? bases, bool allowStart, bool refreshOnly, Action<string>? progress)
+        CancellationToken token, IReadOnlyList<BaseEntry>? bases, bool allowStart, bool refreshOnly,
+        Action<string>? progress, int? codexCaller)
     {
         var watch = Stopwatch.StartNew();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -72,8 +73,9 @@ internal static class Navigator
             stage = "поиск и запуск Конфигуратора";
             progress?.Invoke("Ожидаю Конфигуратор…");
             var launch = await Launcher.FindOrStartAsync(link.Address, entries, settings.PlatformPath, allowStart, ct);
+            if (codexCaller is int caller) DesignerWindow.AllowActivation(launch.Pid, caller);
             stage = "ожидание главного окна 1С";
-            var (window, pid) = await WaitForWindowAsync(launch, link.Address, entries, ct);
+            var (window, pid) = await WaitForWindowAsync(launch, link.Address, entries, codexCaller, ct);
             string start = launch.Started ? "запущен" : "найден";
             AppLog.Write($"Конфигуратор {start}, PID {pid}, {watch.ElapsedMilliseconds} мс.");
             window.Activate();
@@ -95,7 +97,7 @@ internal static class Navigator
                     await session.ShowAsync(common!, ct);
                     result = new($"Отправлена команда открыть {common}.");
                 }
-                window.Activate();
+                if (codexCaller == null) window.Activate();
                 if (target == null && link.Line is int number)
                 {
                     string detail = allowStart ? "В новом индексе нет UUID этого модуля." : "В режиме --existing выгрузка отключена.";
@@ -112,6 +114,7 @@ internal static class Navigator
                     }
                 }
             }
+            await window.VerifyActivationAsync();
             string summary = $"{result.Message} PID {pid}, {watch.ElapsedMilliseconds} мс.";
             AppLog.Write(summary);
             return result with { Message = summary };
@@ -142,7 +145,7 @@ internal static class Navigator
     }
 
     private static async Task<(DesignerWindow Window, int Pid)> WaitForWindowAsync(LaunchResult launch,
-        BaseAddress address, IReadOnlyList<BaseEntry> entries, CancellationToken token)
+        BaseAddress address, IReadOnlyList<BaseEntry> entries, int? codexCaller, CancellationToken token)
     {
         int pid = launch.Pid;
         var timer = Stopwatch.StartNew();
@@ -161,7 +164,7 @@ internal static class Navigator
                     if (!replaced && launch.Started)
                     {
                         await Task.Delay(400, token);
-                        int? newPid = Launcher.FindDesigner(address, entries);
+                        int? newPid = await Launcher.FindAsync(address, entries, token);
                         if (newPid.HasValue && newPid != pid)
                         {
                             pid = newPid.Value;
@@ -174,7 +177,7 @@ internal static class Navigator
                 nint handle = process.MainWindowHandle;
                 if (handle != 0 && DesignerWindow.IsDesigner(handle))
                 {
-                    var window = new DesignerWindow(handle, pid);
+                    var window = new DesignerWindow(handle, pid, codexCaller);
                     if (window.Enabled) return (window, pid);
                     blocked.Start();
                     if (blocked.Elapsed.TotalSeconds > 8)

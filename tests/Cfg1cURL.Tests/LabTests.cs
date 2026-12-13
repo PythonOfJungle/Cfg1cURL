@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text;
 
 namespace Cfg1cURL.Tests;
@@ -45,11 +46,15 @@ internal static class LabTests
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            // Simulate a redirected grandparent. Designer must not keep this extra pipe alive.
+            using var pipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
             using var app = Process.Start(start) ?? throw new Exception("Не запущен Cfg1cURL.");
+            pipe.DisposeLocalCopyOfClientHandle();
+            var closed = pipe.ReadAsync(new byte[1]).AsTask();
             var output = app.StandardOutput.ReadToEndAsync();
             var error = app.StandardError.ReadToEndAsync();
             await app.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-            await Task.WhenAll(output, error).WaitAsync(TimeSpan.FromSeconds(2));
+            await Task.WhenAll(output, error, closed).WaitAsync(TimeSpan.FromSeconds(2));
             if (app.ExitCode != expected || string.IsNullOrWhiteSpace(expected == 0 ? await output : await error))
                 throw new Exception($"{mode} завершился с кодом {app.ExitCode}. {await error}");
         }

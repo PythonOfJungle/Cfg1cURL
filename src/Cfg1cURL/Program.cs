@@ -7,7 +7,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        bool interactive = args.Length == 0 || args[0] == "--url";
+        bool interactive = args.Length == 0 || args[0] is "--url" or "--codex";
+        int? codexCaller = args is ["--codex", _] ? DesignerWindow.ForegroundPid() : null;
         if (!interactive && GetStdHandle(-11) == 0 && GetStdHandle(-12) == 0)
             AttachConsole(uint.MaxValue);
         if (Console.IsOutputRedirected) Console.OutputEncoding = new System.Text.UTF8Encoding(false);
@@ -21,10 +22,14 @@ internal static class Program
                 case ["--manual"]:
                     Console.Write(Documentation.Manual);
                     return 0;
+                case ["--licenses"]:
+                    Console.Write(Documentation.Licenses);
+                    return 0;
                 case ["--version"]:
                     Console.WriteLine(Documentation.Name);
                     return 0;
             }
+            if (args.Length != 0 && AgentCommands.Handles(args[0])) return AgentCommands.Run(args);
             ApplicationConfiguration.Initialize();
             switch (args)
             {
@@ -40,6 +45,16 @@ internal static class Program
                 case ["--unregister"]:
                     Protocol.Uninstall();
                     return 0;
+                case ["--register-codex"]:
+                    CodexRegistration.Change(true);
+                    Console.WriteLine("Обработчик и навык подключены. Перезапустите Codex.");
+                    return 0;
+                case ["--unregister-codex"]:
+                    CodexRegistration.Change(false);
+                    Console.WriteLine("Отключение завершено. Перезапустите Codex.");
+                    return 0;
+                case ["--codex" or "--check-codex", var json]:
+                    return HandleCodex(json, codexCaller);
                 case ["--check", var url]:
                     var link = NavigationLink.Parse(url);
                     var settings = Settings.Load();
@@ -73,13 +88,37 @@ internal static class Program
         try { return Settings.Load(); }
         catch (Exception ex)
         {
-            MessageBox.Show($"Не удалось загрузить настройки. {ex.Message}\n\nФайл останется без изменений до сохранения.",
+            MessageBox.Show($"Не удалось загрузить настройки. {ex.Message}\n\nПроверьте settings.json и откройте программу заново.",
                 "Cfg1cURL", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return new();
         }
     }
 
-    private static int Open(NavigationLink link, Settings settings, bool interactive, bool allowStart, bool refreshOnly)
+    private static int HandleCodex(string json, int? caller)
+    {
+        var request = CodexHandler.Parse(json);
+        var settings = CodexHandler.IsModule(request.Path) ? Settings.Load() : new Settings();
+        NavigationLink? link;
+        try { link = CodexHandler.Resolve(request, settings, caller.HasValue ? CodexHandler.ChooseBase : null); }
+        catch (OperationCanceledException) { return 2; }
+        if (link == null)
+        {
+            if (caller.HasValue) CodexHandler.Reveal(request.Path);
+            else Console.WriteLine("explorer");
+            return 0;
+        }
+        if (!caller.HasValue)
+        {
+            Console.WriteLine($"{link.Address.Key}?module={link.Module}" +
+                (link.Line.HasValue ? $"&line={link.Line}&column={link.Column}" : ""));
+            return 0;
+        }
+        AppLog.Write($"Codex. {link.Module}, строка {link.Line}, колонка {link.Column}.");
+        return Open(link, settings, true, true, false, caller);
+    }
+
+    private static int Open(NavigationLink link, Settings settings, bool interactive, bool allowStart, bool refreshOnly,
+        int? codexCaller = null)
     {
         var bases = Launcher.ReadBases();
         if (interactive && !settings.XmlRoots.ContainsKey(link.Address.Key) &&
@@ -102,7 +141,7 @@ internal static class Program
             try
             {
                 var outcome = await Navigator.RunAsync(link, settings, CancellationToken.None, bases, allowStart, refreshOnly,
-                    reason => Navigator.PromptRetry(null, link.Address, reason));
+                    reason => Navigator.PromptRetry(null, link.Address, reason), codexCaller: codexCaller);
                 Console.WriteLine(outcome.Message);
                 if (outcome.Partial)
                 {

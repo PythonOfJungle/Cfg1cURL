@@ -60,12 +60,17 @@ internal static class CacheTests
             Check(Resolve(link).Target?.ObjectId == common);
             cache.Publish(staging, null, default);
             Check(Resolve(link).Target?.ObjectId == direct);
-            File.WriteAllText(cache.IndexPath, Xml(common)[..^3]);
-            Check(Resolve(link).RefreshReason != null);
-            File.WriteAllText(Path.Combine(temp.FullName, "ConfigDumpInfo.xml"), Xml(order));
+            var dump = Path.Combine(temp.FullName, "ConfigDumpInfo.xml");
+            File.WriteAllText(dump, Xml(direct));
             settings.XmlRoots[link.Address.Key] = temp.FullName;
+            Check(Resolve(link).Target?.ObjectId == direct);
+            File.WriteAllText(dump, Xml(order));
+            try { Resolve(link); throw new Exception("Пропущен конфликт UUID кэша и выгрузки."); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("--refresh")) { }
+            Check(Resolve(link with { Uuid = order }).Target?.ObjectId == order);
+            File.WriteAllText(cache.IndexPath, Xml(common)[..^3]);
             Check(Resolve(link).Target?.ObjectId == order);
-            File.WriteAllText(Path.Combine(temp.FullName, "ConfigDumpInfo.xml"), "<ConfigDumpInfo>");
+            File.WriteAllText(dump, "<ConfigDumpInfo>");
             Check(Resolve(link).RefreshReason != null);
         }
         finally { temp.Delete(true); }

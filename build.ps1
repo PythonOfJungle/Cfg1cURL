@@ -26,7 +26,7 @@ try {
     $exe = Join-Path $PSScriptRoot 'dist\Cfg1cURL.exe'
     $setup = Join-Path $PSScriptRoot 'dist\Cfg1cURL-Setup.exe'
     $manual = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MANUAL.md'))
-    foreach ($option in '--help', '-h', '/?', '--manual', '--version') {
+    foreach ($option in '--help', '-h', '/?', '--manual', '--version', '--licenses') {
         $info = [Diagnostics.ProcessStartInfo]::new($exe, $option)
         $info.UseShellExecute = $false
         $info.RedirectStandardOutput = $true
@@ -40,7 +40,12 @@ try {
             switch ($option) {
                 '--manual' { if ($result -cne $manual) { throw 'Embedded manual does not match MANUAL.md.' } }
                 '--version' { if ($result.Trim() -cne "Cfg1cURL $version") { throw 'Version mismatch.' } }
-                default { if ($result -notmatch '--manual' -or $result -notmatch 'cfg1c://') { throw 'Incomplete help.' } }
+                '--licenses' { if ($result -cne [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Tomlyn.LICENSE.txt'))) { throw 'License mismatch.' } }
+                default {
+                    foreach ($required in '--manual', 'cfg1c://', '--register-codex', '--bind', '--resolve', '--codex-project') {
+                        if (-not $result.Contains($required)) { throw "Missing help for $required." }
+                    }
+                }
             }
         }
         finally { $process.Dispose() }
