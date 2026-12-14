@@ -4,6 +4,8 @@
 
 **[Скачать для Windows x64](https://github.com/PythonOfJungle/Cfg1cURL/releases/latest)** · [Руководство](MANUAL.md) · [Сообщить об ошибке](https://github.com/PythonOfJungle/Cfg1cURL/issues)
 
+![Ctrl + щелчок по ссылке в Codex открывает в Конфигураторе 1С модуль «ПереходБ» на строке 9, в колонке 6](assets/cfg1curl-demo.gif)
+
 ## Как запустить
 
 | Файл | Назначение |
