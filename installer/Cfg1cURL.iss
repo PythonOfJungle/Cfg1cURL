@@ -40,7 +40,7 @@ Name: "codex"; Description: "Зарегистрировать в Codex (обра
 [Files]
 Source: "..\dist\Cfg1cURL.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\MANUAL.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\Tomlyn.LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 Filename: "{app}\Cfg1cURL.exe"; Description: "Запустить Cfg1cURL"; Flags: nowait postinstall skipifsilent runasoriginaluser
